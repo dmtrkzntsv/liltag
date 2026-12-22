@@ -1,0 +1,28 @@
+version: 2
+
+updates:
+  # Actions used in .github/workflows/, all bumps in one PR.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # npm packages; minor and patch updates share one PR.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # A package joins the first group it matches, so the families come first.
+      # The typescript-eslint packages are released together.
+      typescript-eslint:
+        patterns:
+          - "@typescript-eslint/*"
+      npm-minor-patch:
+        update-types:
+          - minor
+          - patch
