@@ -3,14 +3,17 @@ name: CI Workflow
 on:
   push:
     branches:
-      - main
+      - master
 
   pull_request:
     branches:
-      - main
+      - master
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -18,15 +21,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v7
         with:
-          node-version: '18'
+          node-version: '22'
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Run ESLint
         run: npm run lint
@@ -34,25 +37,10 @@ jobs:
       - name: Build the project
         run: npm run build
 
-      - name: Check if there are changes to commit
-        id: check_changes
+      - name: Check that dist is up to date
         run: |
-          if [[ -z $(git status --porcelain) ]]; then
-            echo "No changes to commit."
-            echo "::set-output name=changes::false"
-          else
-            echo "Changes detected."
-            echo "::set-output name=changes::true"
+          if [[ -n $(git status --porcelain dist) ]]; then
+            echo "::error::dist/ is out of date. Run 'npm run build' and commit the result."
+            git diff dist
+            exit 1
           fi
-
-      - name: Commit built files
-        run: |
-          git config --global user.name 'GitHub Actions'
-          git config --global user.email 'actions@github.com'
-          git add dist/
-          git commit -m "Build and minify files [skip ci]"
-        if: steps.check_changes.outputs.changes == 'true'
-
-      - name: Push changes
-        run: git push
-        if: steps.check_changes.outputs.changes == 'true'
