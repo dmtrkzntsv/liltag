@@ -7,9 +7,10 @@
     "build": "webpack --config webpack.config.js && npm run minify",
     "minify": "terser dist/liltag.js -o dist/liltag.min.js",
     "start": "npm run build",
-    "test": "echo \"Error: no test specified\" && exit 0",
+    "pretest": "npm run build",
+    "test": "playwright test",
     "lint": "eslint src/**/*.ts",
-    "prepublishOnly": "npm run build && npm run test"
+    "prepublishOnly": "npm test"
   },
   "repository": {
     "type": "git",
@@ -26,8 +27,9 @@
   "author": "Dmitry Kuznetsov",
   "license": "MIT",
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@typescript-eslint/eslint-plugin": "^8.2.0",
-    "@typescript-eslint/parser": "^5.0.0",
+    "@typescript-eslint/parser": "^8.2.0",
     "eslint": "^8.0.0",
     "eslint-plugin-import": "^2.0.0",
     "terser": "^5.0.0",
