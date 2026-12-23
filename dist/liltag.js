@@ -167,19 +167,25 @@ class LilTag {
                 break;
             case "elementVisible" /* Trigger.ElementVisible */:
                 if (tag.selector) {
-                    const elements = document.querySelectorAll(tag.selector);
-                    if (!elements.length && document.readyState === "loading") {
-                        // The element may not be parsed yet: look again when the page is
-                        this.whenDomReady(() => this.registerTag(tag));
-                        break;
-                    }
+                    const selector = tag.selector;
+                    let fired = false;
                     const observer = new IntersectionObserver((entries, observer) => {
                         if (entries.some(entry => entry.isIntersecting)) {
+                            fired = true;
                             observer.disconnect();
                             this.executeTag(tag);
                         }
                     });
-                    elements.forEach(element => observer.observe(element));
+                    const observeMatches = () => {
+                        if (!fired) {
+                            document.querySelectorAll(selector).forEach(element => observer.observe(element));
+                        }
+                    };
+                    observeMatches();
+                    if (document.readyState === "loading") {
+                        // More matching elements may still be parsed
+                        this.whenDomReady(observeMatches);
+                    }
                 }
                 else {
                     console.warn(`No selector specified for ElementVisible trigger in tag "${tag.id}".`);

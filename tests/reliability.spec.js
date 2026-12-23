@@ -68,6 +68,11 @@ test.describe('a tag is not lost when LilTag starts in the head', () => {
         await expect.poll(site.log).toEqual(['a']);
     });
 
+    test('elementVisible finds a later element when an earlier one is hidden', async ({ site }) => {
+        await site.open(`<p hidden>1</p>${run([tag({ trigger: 'elementVisible', selector: 'p' })])}<p>2</p>`);
+        await expect.poll(site.log).toEqual(['a']);
+    });
+
     for (const location of ['bodyTop', 'bodyBottom']) {
         test(`${location} waits for the body`, async ({ page, site }) => {
             await site.open('<p>existing</p>', {
@@ -100,6 +105,20 @@ test.describe('a tag runs once', () => {
         await site.open('<p>1</p><p>2</p><p>3</p>');
         await site.init({ tags: [tag({ trigger: 'elementVisible', selector: 'p' })] });
         await expect.poll(async () => (await site.log()).length).toBeGreaterThan(0);
+        await page.waitForTimeout(100);
+        expect(await site.log()).toEqual(['a']);
+    });
+
+    test('an element is visible before the page is parsed, and more follow', async ({ page, site }) => {
+        let release;
+        site.slowGate = new Promise((r) => { release = r; });
+        await site.open(`<p>1</p>${run([tag({ trigger: 'elementVisible', selector: 'p' })])}
+            <script src="/slow.js"></script><p>2</p>`, { waitUntil: 'commit' });
+        // The first element fires the tag while the slow script still blocks the parser
+        await expect.poll(site.log).toEqual(['a']);
+        expect(await page.evaluate(() => document.readyState)).toBe('loading');
+        release();
+        await page.waitForLoadState('load');
         await page.waitForTimeout(100);
         expect(await site.log()).toEqual(['a']);
     });

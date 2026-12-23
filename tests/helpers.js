@@ -47,6 +47,10 @@ const test = base.extend({
                 await site.slowGate;
                 return route.fulfill({ contentType: 'image/png', body: PNG });
             }
+            if (pathname === '/slow.js') {
+                await site.slowGate;
+                return route.fulfill({ contentType: 'text/javascript', body: '' });
+            }
             if (pathname === '/external.js') {
                 return route.fulfill({ contentType: 'text/javascript', body: 'log.push("external")' });
             }
