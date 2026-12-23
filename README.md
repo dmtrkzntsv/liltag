@@ -21,10 +21,13 @@ Include LilTag in your project:
 ### Example of Including LilTag (Deferred Loading)
 
 ```html
-<script src="//dmitry2080.github.io/liltag/dist/liltag.min.js" defer></script>
+<script src="//dmtrkzntsv.github.io/liltag/dist/liltag.min.js" defer></script>
 <script>
-  const lilTag = new LilTag("path_or_url/to/liltag_config.json");
-  lilTag.init();
+  // Deferred scripts run after inline ones, so wait until LilTag is loaded
+  document.addEventListener("DOMContentLoaded", function () {
+    const lilTag = new LilTag("path_or_url/to/liltag_config.json");
+    lilTag.init();
+  });
 </script>
 ```
 
@@ -35,7 +38,7 @@ If you want to load LilTag asynchronously and initialize it only after the scrip
 <script>
   (function () {
     const script = document.createElement("script");
-    script.src = "//dmitry2080.github.io/liltag/dist/liltag.min.js";
+    script.src = "//dmtrkzntsv.github.io/liltag/dist/liltag.min.js";
     script.async = true;
     script.onload = function () {
       const lilTag = new LilTag("path_or_url/to/liltag_config.json");
@@ -101,6 +104,9 @@ lilTag.enableCache(7200);
 lilTag.init();
 ```
 
+The cache is keyed by the URL exactly as you pass it. If pages in different folders use different configurations, pass
+root-relative or absolute URLs (`/shop/liltag_config.json`): the same relative URL on both pages would share one cache entry.
+
 ## Configuration Options
 Each tag in the configuration file or object should have the following properties:
 
@@ -108,10 +114,10 @@ Each tag in the configuration file or object should have the following propertie
 - **trigger**: The event that triggers the tag. Options are:
   - "pageLoad": Triggered when the page loads.
   - "domReady": Triggered when the DOM is fully loaded and parsed.
-  - "timeDelay": Triggered after a specified delay once the page has loaded.
-  - "elementVisible": Triggered when a specified element becomes visible in the viewport.
+  - "timeDelay": Triggered after a specified delay, counted from the moment the configuration is processed (not from page load).
+  - "elementVisible": Triggered when a specified element becomes visible in the viewport. Elements that scripts add later are not observed.
   - "customEvent": Triggered when a custom event is fired.
-- **content**: The full HTML content to inject, including script and noscript tags.
+- **content**: The full HTML content to inject, including script and noscript tags. External scripts load asynchronously, so other scripts must not rely on them having run.
 - **location**: Where to inject the script or execute the code. Options are:
   - "head": Injects the script or code into the <head> of the document.
   - "bodyTop": Injects the script or code at the top of the <body>.
