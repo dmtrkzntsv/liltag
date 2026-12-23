@@ -19,20 +19,6 @@ let exports = __webpack_exports__;
   \***********************/
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-var Trigger;
-(function (Trigger) {
-    Trigger["PageLoad"] = "pageLoad";
-    Trigger["DomReady"] = "domReady";
-    Trigger["TimeDelay"] = "timeDelay";
-    Trigger["ElementVisible"] = "elementVisible";
-    Trigger["CustomEvent"] = "customEvent";
-})(Trigger || (Trigger = {}));
-var ContentLocation;
-(function (ContentLocation) {
-    ContentLocation["Head"] = "head";
-    ContentLocation["BodyTop"] = "bodyTop";
-    ContentLocation["BodyBottom"] = "bodyBottom";
-})(ContentLocation || (ContentLocation = {}));
 class LilTag {
     constructor(config) {
         this.config = config;
@@ -40,7 +26,8 @@ class LilTag {
         this.cacheTTL = LilTag.CACHE_DEFAULT_TTL;
     }
     enableCache(ttl = LilTag.CACHE_DEFAULT_TTL) {
-        if (ttl <= 0) {
+        // Not "ttl <= 0": that lets NaN through, and the cache would never expire
+        if (!(ttl > 0)) {
             console.warn(`LilTag cache TTL must be a positive number (${ttl} provided). Disabling cache.`);
             this.cacheEnabled = false;
             return;
@@ -77,6 +64,9 @@ class LilTag {
             return response.json();
         })
             .then((config) => {
+            if (!LilTag.isUsable(config)) {
+                throw new Error("The configuration has no list of tags");
+            }
             if (this.cacheEnabled) {
                 this.cacheConfig(url, config);
             }
@@ -93,19 +83,22 @@ class LilTag {
         this.saveCacheData(cacheData);
     }
     getCachedConfig(url) {
-        var _a;
         const cacheData = this.getCacheData();
         const cachedEntry = cacheData[url];
         if (!cachedEntry)
             return null;
-        const ttlInMilliseconds = this.cacheTTL * 1000;
-        if (Date.now() - cachedEntry.timestamp > ttlInMilliseconds) {
+        // A missing or future timestamp counts as expired, otherwise the entry could stay forever
+        const age = Date.now() - cachedEntry.timestamp;
+        if (!(age >= 0 && age <= this.cacheTTL * 1000)) {
             delete cacheData[url];
             this.saveCacheData(cacheData);
             return null;
         }
         // Ignore unusable entries, so that the config is fetched again
-        return Array.isArray((_a = cachedEntry.config) === null || _a === void 0 ? void 0 : _a.tags) ? cachedEntry.config : null;
+        return LilTag.isUsable(cachedEntry.config) ? cachedEntry.config : null;
+    }
+    static isUsable(config) {
+        return Array.isArray(config === null || config === void 0 ? void 0 : config.tags);
     }
     // The cache is best-effort: storage can be blocked or full, and tags must still run
     saveCacheData(cacheData) {
@@ -119,8 +112,8 @@ class LilTag {
     getCacheData() {
         try {
             const cacheData = JSON.parse(localStorage.getItem(LilTag.CACHE_KEY) || "{}");
-            // Valid JSON is not always an object, for example "null"
-            return cacheData && typeof cacheData === "object" ? cacheData : {};
+            // Valid JSON is not always a plain object, for example "null" or "[]"
+            return cacheData && typeof cacheData === "object" && !Array.isArray(cacheData) ? cacheData : {};
         }
         catch (error) {
             console.warn("LilTag could not read the cache:", error);
@@ -137,25 +130,28 @@ class LilTag {
             }
         });
     }
+    whenDomReady(callback) {
+        if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", callback, { once: true });
+        }
+        else {
+            callback();
+        }
+    }
     registerTag(tag) {
         switch (tag.trigger) {
-            case Trigger.PageLoad:
+            case "pageLoad" /* Trigger.PageLoad */:
                 if (document.readyState === "complete") {
                     this.executeTag(tag);
                 }
                 else {
-                    window.addEventListener("load", () => this.executeTag(tag));
+                    window.addEventListener("load", () => this.executeTag(tag), { once: true });
                 }
                 break;
-            case Trigger.DomReady:
-                if (document.readyState === "interactive" || document.readyState === "complete") {
-                    this.executeTag(tag);
-                }
-                else {
-                    document.addEventListener("DOMContentLoaded", () => this.executeTag(tag));
-                }
+            case "domReady" /* Trigger.DomReady */:
+                this.whenDomReady(() => this.executeTag(tag));
                 break;
-            case Trigger.TimeDelay:
+            case "timeDelay" /* Trigger.TimeDelay */:
                 if (tag.delay !== undefined) {
                     const delay = Number(tag.delay);
                     if (isNaN(delay) || delay < 0) {
@@ -169,21 +165,33 @@ class LilTag {
                     console.warn(`No delay specified for TimeDelay trigger in tag "${tag.id}". Skipping execution.`);
                 }
                 break;
-            case Trigger.ElementVisible:
+            case "elementVisible" /* Trigger.ElementVisible */:
                 if (tag.selector) {
+                    const selector = tag.selector;
+                    let fired = false;
                     const observer = new IntersectionObserver((entries, observer) => {
                         if (entries.some(entry => entry.isIntersecting)) {
+                            fired = true;
                             observer.disconnect();
                             this.executeTag(tag);
                         }
                     });
-                    document.querySelectorAll(tag.selector).forEach(element => observer.observe(element));
+                    const observeMatches = () => {
+                        if (!fired) {
+                            document.querySelectorAll(selector).forEach(element => observer.observe(element));
+                        }
+                    };
+                    observeMatches();
+                    if (document.readyState === "loading") {
+                        // More matching elements may still be parsed
+                        this.whenDomReady(observeMatches);
+                    }
                 }
                 else {
                     console.warn(`No selector specified for ElementVisible trigger in tag "${tag.id}".`);
                 }
                 break;
-            case Trigger.CustomEvent:
+            case "customEvent" /* Trigger.CustomEvent */:
                 if (tag.eventName) {
                     document.addEventListener(tag.eventName, () => this.executeTag(tag), { once: true });
                 }
@@ -196,6 +204,11 @@ class LilTag {
         }
     }
     executeTag(tag) {
+        if (!document.body && document.readyState === "loading" && tag.location !== "head" /* ContentLocation.Head */) {
+            // The trigger fired while the head is still being parsed: wait for the body
+            this.whenDomReady(() => this.executeTag(tag));
+            return;
+        }
         try {
             this.injectContent(tag.content, tag.location, tag.id);
         }
@@ -236,13 +249,13 @@ class LilTag {
             }
         });
         switch (location) {
-            case ContentLocation.Head:
+            case "head" /* ContentLocation.Head */:
                 document.head.appendChild(fragment);
                 break;
-            case ContentLocation.BodyTop:
+            case "bodyTop" /* ContentLocation.BodyTop */:
                 document.body.insertBefore(fragment, document.body.firstChild);
                 break;
-            case ContentLocation.BodyBottom:
+            case "bodyBottom" /* ContentLocation.BodyBottom */:
                 document.body.appendChild(fragment);
                 break;
             default:

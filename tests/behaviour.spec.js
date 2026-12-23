@@ -1,8 +1,7 @@
 // Locks in the public behaviour: the API, JSON format, triggers, locations and cache.
-const { test, expect, logs, embed } = require('./helpers');
+const { test, expect, logs, run } = require('./helpers');
 
 const tag = (props) => ({ id: 'a', trigger: 'pageLoad', location: 'head', content: logs('a'), ...props });
-const run = (tags) => `<script>new LilTag(${embed({ tags })}).init()</script>`;
 
 test.describe('API', () => {
     test('exposes a global class with enableCache and init', async ({ page, site }) => {
@@ -55,8 +54,10 @@ test.describe('triggers', () => {
     }
 
     test('timeDelay waits for the delay', async ({ page, site }) => {
-        await page.clock.install();
+        // Paused, so that real time spent between the steps does not count
+        await page.clock.install({ time: 0 });
         await site.open();
+        await page.clock.pauseAt(60000);
         await site.init({ tags: [tag({ trigger: 'timeDelay', delay: 5000 })] });
         await page.clock.runFor(4999);
         expect(await site.log()).toEqual([]);
