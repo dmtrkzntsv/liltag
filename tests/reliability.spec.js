@@ -1,5 +1,5 @@
 // One failure must not stop other tags, and a tag must not run twice.
-const { test, expect, logs } = require('./helpers');
+const { test, expect, logs, run } = require('./helpers');
 
 const tag = (props) => ({ id: 'a', trigger: 'pageLoad', location: 'head', content: logs('a'), ...props });
 
@@ -28,7 +28,10 @@ test.describe('cache failures fall back to fetching', () => {
     for (const [name, value] of [
         ['null', 'null'],
         ['a number', '5'],
-        ['an entry without tags', '{"/config.json":{"config":{},"timestamp":9999999999999}}'],
+        ['an array', '[]'],
+        ['an entry without tags', JSON.stringify({ '/config.json': { config: {}, timestamp: Date.now() } })],
+        ['an entry without a timestamp', '{"/config.json":{"config":{"tags":[]}}}'],
+        ['an entry from the future', '{"/config.json":{"config":{"tags":[]},"timestamp":9999999999999}}'],
     ]) {
         test(`the cache holds ${name}`, async ({ page, site }) => {
             await site.open();
@@ -36,6 +39,44 @@ test.describe('cache failures fall back to fetching', () => {
             await site.init('/config.json', 60);
             await expect.poll(site.log).toEqual(['a']);
             expect((await site.cache())['/config.json'].config).toEqual(site.config);
+        });
+    }
+});
+
+test('a TTL that is not a number disables caching', async ({ page, site }) => {
+    site.config = { tags: [tag()] };
+    await site.open();
+    await site.init('/config.json', 'soon');
+    await expect.poll(site.log).toEqual(['a']);
+    expect(site.messages('warning')).toEqual(['LilTag cache TTL must be a positive number (soon provided). Disabling cache.']);
+    expect(await page.evaluate(() => localStorage.length)).toBe(0);
+});
+
+test('a fetched config without tags is reported and not cached', async ({ site }) => {
+    site.config = {};
+    await site.open();
+    await site.init('/config.json', 60);
+    await expect.poll(() => site.messages('error')).toEqual([expect.stringContaining('Error loading configuration:')]);
+    expect(await site.cache()).toBeNull();
+});
+
+test.describe('a tag is not lost when LilTag starts in the head', () => {
+    test('elementVisible finds an element that is parsed later', async ({ site }) => {
+        await site.open('<p id="target">x</p>', {
+            head: run([tag({ trigger: 'elementVisible', selector: '#target' })]),
+        });
+        await expect.poll(site.log).toEqual(['a']);
+    });
+
+    for (const location of ['bodyTop', 'bodyBottom']) {
+        test(`${location} waits for the body`, async ({ page, site }) => {
+            await site.open('<p>existing</p>', {
+                head: run([tag({ trigger: 'customEvent', eventName: 'go', location })])
+                    + '<script>document.dispatchEvent(new Event("go"))</script>',
+            });
+            expect(await site.log()).toEqual(['a']);
+            expect(await page.evaluate(() => document.querySelector('[data-tag-id]').parentNode.nodeName)).toBe('BODY');
+            expect(site.messages('error')).toEqual([]);
         });
     }
 });
@@ -61,6 +102,18 @@ test.describe('a tag runs once', () => {
         await expect.poll(async () => (await site.log()).length).toBeGreaterThan(0);
         await page.waitForTimeout(100);
         expect(await site.log()).toEqual(['a']);
+    });
+
+    test('the page dispatches load and DOMContentLoaded again', async ({ page, site }) => {
+        await site.open(run([
+            tag({ trigger: 'domReady', content: logs('dom') }),
+            tag({ trigger: 'pageLoad', content: logs('load') }),
+        ]));
+        await page.evaluate(() => {
+            document.dispatchEvent(new Event('DOMContentLoaded'));
+            window.dispatchEvent(new Event('load'));
+        });
+        expect(await site.log()).toEqual(['dom', 'load']);
     });
 
     test('the tag dispatches the event that triggered it', async ({ page, site }) => {
