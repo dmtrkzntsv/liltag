@@ -26,6 +26,10 @@ interface Config {
     tags: TagConfig[];
 }
 
+interface CacheData {
+    [url: string]: { config: Config, timestamp: number };
+}
+
 export default class LilTag {
     private static readonly DATA_ATTRIBUTE = "data-tag-id";
     private static readonly CACHE_KEY = "LILTAG_CACHE";
@@ -90,7 +94,7 @@ export default class LilTag {
             config: config,
             timestamp: Date.now()
         };
-        localStorage.setItem(LilTag.CACHE_KEY, JSON.stringify(cacheData));
+        this.saveCacheData(cacheData);
     }
 
     private getCachedConfig(url: string): Config | null {
@@ -102,86 +106,95 @@ export default class LilTag {
 
         if (Date.now() - cachedEntry.timestamp > ttlInMilliseconds) {
             delete cacheData[url];
-            localStorage.setItem(LilTag.CACHE_KEY, JSON.stringify(cacheData));
+            this.saveCacheData(cacheData);
             return null;
         }
 
-        return cachedEntry.config;
+        // Ignore unusable entries, so that the config is fetched again
+        return Array.isArray(cachedEntry.config?.tags) ? cachedEntry.config : null;
     }
 
-    private getCacheData(): { [key: string]: { config: Config, timestamp: number } } {
-        const cacheData = localStorage.getItem(LilTag.CACHE_KEY);
-        if (cacheData) {
-            try {
-                return JSON.parse(cacheData);
-            } catch (error) {
-                console.error("Error parsing cache data:", error);
-                localStorage.removeItem(LilTag.CACHE_KEY);
-                return {};
-            }
+    // The cache is best-effort: storage can be blocked or full, and tags must still run
+    private saveCacheData(cacheData: CacheData): void {
+        try {
+            localStorage.setItem(LilTag.CACHE_KEY, JSON.stringify(cacheData));
+        } catch (error) {
+            console.warn("LilTag could not write to the cache:", error);
         }
-        return {};
+    }
+
+    private getCacheData(): CacheData {
+        try {
+            const cacheData = JSON.parse(localStorage.getItem(LilTag.CACHE_KEY) || "{}");
+            // Valid JSON is not always an object, for example "null"
+            return cacheData && typeof cacheData === "object" ? cacheData : {};
+        } catch (error) {
+            console.warn("LilTag could not read the cache:", error);
+            return {};
+        }
     }
 
     private processConfig(config: Config): void {
         config.tags.forEach(tag => {
-            switch (tag.trigger) {
-                case Trigger.PageLoad:
-                    if (document.readyState === "complete") {
-                        this.executeTag(tag);
-                    } else {
-                        window.addEventListener("load", () => this.executeTag(tag));
-                    }
-                    break;
-                case Trigger.DomReady:
-                    if (document.readyState === "interactive" || document.readyState === "complete") {
-                        this.executeTag(tag);
-                    } else {
-                        document.addEventListener("DOMContentLoaded", () => this.executeTag(tag));
-                    }
-                    break;
-                case Trigger.TimeDelay:
-                    if (tag.delay !== undefined) {
-                        const delay = Number(tag.delay);
-                        if (isNaN(delay) || delay < 0) {
-                            console.warn(`Invalid delay value for tag "${tag.id}". Skipping execution.`);
-                        } else {
-                            setTimeout(() => this.executeTag(tag), delay);
-                        }
-                    } else {
-                        console.warn(`No delay specified for TimeDelay trigger in tag "${tag.id}". Skipping execution.`);
-                    }
-                    break;
-                case Trigger.ElementVisible:
-                    if (tag.selector) {
-                        const observer = new IntersectionObserver((entries, observer) => {
-                            entries.forEach(entry => {
-                                if (entry.isIntersecting) {
-                                    this.executeTag(tag);
-                                    observer.disconnect();
-                                }
-                            });
-                        });
-                        document.querySelectorAll(tag.selector).forEach(element => observer.observe(element));
-                    } else {
-                        console.warn(`No selector specified for ElementVisible trigger in tag "${tag.id}".`);
-                    }
-                    break;
-                case Trigger.CustomEvent:
-                    if (tag.eventName) {
-                        const listener = () => {
-                            this.executeTag(tag);
-                            document.removeEventListener(tag.eventName!, listener);
-                        };
-                        document.addEventListener(tag.eventName, listener);
-                    } else {
-                        console.warn(`No eventName specified for CustomEvent trigger in tag "${tag.id}".`);
-                    }
-                    break;
-                default:
-                    console.warn(`Unknown trigger type: ${tag.trigger}`);
+            try {
+                this.registerTag(tag);
+            } catch (error) {
+                console.error(`Error registering tag "${tag?.id}":`, error);
             }
         });
+    }
+
+    private registerTag(tag: TagConfig): void {
+        switch (tag.trigger) {
+            case Trigger.PageLoad:
+                if (document.readyState === "complete") {
+                    this.executeTag(tag);
+                } else {
+                    window.addEventListener("load", () => this.executeTag(tag));
+                }
+                break;
+            case Trigger.DomReady:
+                if (document.readyState === "interactive" || document.readyState === "complete") {
+                    this.executeTag(tag);
+                } else {
+                    document.addEventListener("DOMContentLoaded", () => this.executeTag(tag));
+                }
+                break;
+            case Trigger.TimeDelay:
+                if (tag.delay !== undefined) {
+                    const delay = Number(tag.delay);
+                    if (isNaN(delay) || delay < 0) {
+                        console.warn(`Invalid delay value for tag "${tag.id}". Skipping execution.`);
+                    } else {
+                        setTimeout(() => this.executeTag(tag), delay);
+                    }
+                } else {
+                    console.warn(`No delay specified for TimeDelay trigger in tag "${tag.id}". Skipping execution.`);
+                }
+                break;
+            case Trigger.ElementVisible:
+                if (tag.selector) {
+                    const observer = new IntersectionObserver((entries, observer) => {
+                        if (entries.some(entry => entry.isIntersecting)) {
+                            observer.disconnect();
+                            this.executeTag(tag);
+                        }
+                    });
+                    document.querySelectorAll(tag.selector).forEach(element => observer.observe(element));
+                } else {
+                    console.warn(`No selector specified for ElementVisible trigger in tag "${tag.id}".`);
+                }
+                break;
+            case Trigger.CustomEvent:
+                if (tag.eventName) {
+                    document.addEventListener(tag.eventName, () => this.executeTag(tag), { once: true });
+                } else {
+                    console.warn(`No eventName specified for CustomEvent trigger in tag "${tag.id}".`);
+                }
+                break;
+            default:
+                console.warn(`Unknown trigger type: ${tag.trigger}`);
+        }
     }
 
     private executeTag(tag: TagConfig): void {
@@ -203,11 +216,11 @@ export default class LilTag {
 
         const fragment = document.createDocumentFragment();
 
-        tempDiv.childNodes.forEach(node => {
-            const clonedNode = node.cloneNode(true);
-
-            if (clonedNode.nodeType === Node.ELEMENT_NODE) {
-                const element = clonedNode as HTMLElement;
+        // Move the parsed nodes instead of cloning them: an image starts loading as soon as it
+        // is parsed, so a clone would fire its load and error handlers a second time.
+        Array.from(tempDiv.childNodes).forEach(node => {
+            if (node.nodeType === Node.ELEMENT_NODE) {
+                const element = node as HTMLElement;
                 element.setAttribute(LilTag.DATA_ATTRIBUTE, tagId);
 
                 if (element.tagName.toLowerCase() === 'script') {
@@ -226,7 +239,7 @@ export default class LilTag {
                     fragment.appendChild(element);
                 }
             } else {
-                fragment.appendChild(clonedNode);
+                fragment.appendChild(node);
             }
         });
 
