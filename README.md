@@ -49,6 +49,15 @@ If you want to load LilTag asynchronously and initialize it only after the scrip
 </script>
 ```
 
+### Pinning a Version
+
+The URL above always serves the latest version, so your site gets every update automatically. To update only when you
+choose to, load a [released version](https://github.com/dmtrkzntsv/liltag/releases) instead:
+
+```html
+<script src="https://cdn.jsdelivr.net/gh/dmtrkzntsv/liltag@1.1.0/dist/liltag.min.js" defer></script>
+```
+
 ## Usage
 
 ### Loading Configuration
